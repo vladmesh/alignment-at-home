@@ -1,0 +1,61 @@
+# Fork-only manual Lean check (vladmesh). Not proposed upstream.
+name: Manual Lean module check
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Upstream GromCaptain/alignment-at-home commit to check
+        required: true
+        default: 3be0f881889d07ccf8545636a46844637b532fa2
+      module:
+        description: Lean module to build
+        required: true
+        default: AlignmentAtHome.R013
+      file:
+        description: File to elaborate afterwards (prints axioms)
+        required: true
+        default: AlignmentAtHome/R013.lean
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out the upstream revision
+        uses: actions/checkout@v4
+        with:
+          repository: GromCaptain/alignment-at-home
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Install elan (pinned release, checksum from upstream lean.yml)
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          curl -fsSL --retry 3 https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz -o "$RUNNER_TEMP/elan.tgz"
+          echo "797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4  $RUNNER_TEMP/elan.tgz" | sha256sum -c -
+          tar xzf "$RUNNER_TEMP/elan.tgz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/elan-init" -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Toolchain from formal/lean-toolchain
+        working-directory: formal
+        run: |
+          cat lean-toolchain
+          lean --version
+          lake --version
+      - name: Fetch the prebuilt Mathlib cache
+        working-directory: formal
+        run: lake exe cache get
+      - name: Build the module
+        working-directory: formal
+        env:
+          MODULE: ${{ inputs.module }}
+        run: lake build "$MODULE"
+      - name: Elaborate the file and print axioms
+        working-directory: formal
+        env:
+          FILE: ${{ inputs.file }}
+        run: lake env lean "$FILE"
