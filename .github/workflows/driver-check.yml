@@ -1,0 +1,72 @@
+# Fork-only manual run of the upstream base Lean driver (vladmesh). Not proposed upstream.
+name: Manual base-driver check
+
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: Base commit (driver, reference and policy are read from it)
+        required: true
+        default: 3be0f881889d07ccf8545636a46844637b532fa2
+      tree:
+        description: Candidate commit in this fork
+        required: true
+      module:
+        description: Module whose axioms to print afterwards
+        required: true
+        default: AlignmentAtHome.R003
+      theorem:
+        description: Fully qualified theorem for print axioms
+        required: true
+        default: AlignmentAtHome.observation_obstruction
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - name: Fetch base and candidate, run the base driver
+        shell: bash
+        env:
+          BASE: ${{ inputs.base }}
+          TREE: ${{ inputs.tree }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          git init --bare --quiet review.git
+          cd review.git
+          git fetch --quiet --no-tags "https://github.com/$GITHUB_REPOSITORY.git" "$BASE" "$TREE"
+          git merge-base --is-ancestor "$BASE" "$TREE"
+          git diff --stat "$BASE" "$TREE"
+          git cat-file blob "$BASE:scripts/verify_lean.py" > "$RUNNER_TEMP/verify_lean.py"
+          python3 -I "$RUNNER_TEMP/verify_lean.py" --base "$BASE" --tree "$TREE" --scope
+          git cat-file blob "$BASE:formal/lean-toolchain" > "$RUNNER_TEMP/lean-toolchain"
+          sudo apt-get update -qq
+          sudo apt-get install -y bubblewrap time
+          curl -fsSL --retry 3 https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz -o "$RUNNER_TEMP/elan.tgz"
+          echo "797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4  $RUNNER_TEMP/elan.tgz" | sha256sum -c -
+          tar xzf "$RUNNER_TEMP/elan.tgz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/elan-init" -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.elan/bin:$PATH"
+          cd "$RUNNER_TEMP"
+          (cd review.git && /usr/bin/time -v python3 -I "$RUNNER_TEMP/verify_lean.py" --base "$BASE" --tree "$TREE")
+      - name: Print axioms of the theorem
+        shell: bash
+        env:
+          TREE: ${{ inputs.tree }}
+          MODULE: ${{ inputs.module }}
+          THM: ${{ inputs.theorem }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mkdir wt && git -C review.git archive "$TREE" formal | tar x -C wt
+          cd wt/formal
+          lake exe cache get Mathlib.Data.Nat.Basic
+          lake build "$MODULE"
+          printf 'import %s\n#print axioms %s\n' "$MODULE" "$THM" > /tmp/Axioms.lean
+          lake env lean /tmp/Axioms.lean
