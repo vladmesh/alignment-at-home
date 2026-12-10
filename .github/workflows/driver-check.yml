@@ -16,7 +16,7 @@ on:
         required: true
         default: AlignmentAtHome.R003
       theorem:
-        description: Fully qualified theorem for print axioms
+        description: Fully qualified theorems for print axioms (space-separated)
         required: true
         default: AlignmentAtHome.observation_obstruction
 
@@ -68,5 +68,6 @@ jobs:
           cd wt/formal
           lake exe cache get Mathlib.Data.Nat.Basic
           lake build "$MODULE"
-          printf 'import %s\n#print axioms %s\n' "$MODULE" "$THM" > /tmp/Axioms.lean
+          printf 'import %s\n' "$MODULE" > /tmp/Axioms.lean
+          for t in $THM; do printf '#print axioms %s\n' "$t" >> /tmp/Axioms.lean; done
           lake env lean /tmp/Axioms.lean
